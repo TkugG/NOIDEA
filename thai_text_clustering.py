@@ -22,6 +22,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from matplotlib.font_manager import FontProperties
 import matplotlib.pyplot as plt
 import pandas as pd
 from pythainlp.corpus import thai_stopwords
@@ -174,29 +175,56 @@ class ThaiTextClustering:
 
     def plot_2d_scatter(
         self,
+        top_terms: Optional[Dict[int, List[str]]] = None,
+        font_path: Optional[str] = None,
+        max_legend_terms: int = 3,
         save_path: Optional[Path] = None,
         show: bool = True,
     ) -> None:
-        """Reduce TF-IDF matrix to 2D with TruncatedSVD and plot clusters."""
+        """Reduce TF-IDF matrix to 2D with TruncatedSVD and plot clusters with a legend."""
         if self.X is None or self.labels is None:
             raise ValueError("Call fit_transform() and fit_kmeans() first.")
 
         svd = TruncatedSVD(n_components=2, random_state=self.random_state)
         coords = svd.fit_transform(self.X)
-        k = len(set(self.labels))
+        unique_clusters = sorted(set(self.labels))
+        k = len(unique_clusters)
+        cmap = plt.get_cmap("tab10" if k <= 10 else "tab20")
+        use_thai_legend = bool(font_path and top_terms)
+        legend_prop = FontProperties(fname=font_path) if use_thai_legend else None
 
-        plt.figure(figsize=(7, 6))
-        plt.scatter(
-            coords[:, 0],
-            coords[:, 1],
-            c=self.labels,
-            cmap="viridis",
-            alpha=0.8,
-            edgecolors="none",
-        )
+        plt.figure(figsize=(10, 6) if use_thai_legend else (8, 6))
+        for idx, c in enumerate(unique_clusters):
+            mask = self.labels == c
+            count = int(mask.sum())
+            if use_thai_legend and c in top_terms:
+                keywords = ", ".join(top_terms[c][:max_legend_terms])
+                label = f"Cluster {c} (n={count}): {keywords}"
+            else:
+                label = f"Cluster {c} (n={count})"
+
+            plt.scatter(
+                coords[mask, 0],
+                coords[mask, 1],
+                color=cmap(idx % cmap.N),
+                label=label,
+                alpha=0.85,
+                edgecolors="white",
+                linewidths=0.4,
+                s=55,
+            )
+
         plt.title(f"KMeans (k={k})")
         plt.xlabel("SVD Component 1")
         plt.ylabel("SVD Component 2")
+        plt.grid(True, alpha=0.25)
+        plt.legend(
+            title="Clusters",
+            prop=legend_prop,
+            bbox_to_anchor=(1.02, 1),
+            loc="upper left",
+            borderaxespad=0,
+        )
         plt.tight_layout()
 
         if save_path:
@@ -346,8 +374,9 @@ def main() -> None:
     print(pipeline.summarize_clusters(docs))
 
     # 7. Top terms per cluster
+    top_terms = pipeline.top_terms_per_cluster(args.top_terms)
     print(f"\n=== Top {args.top_terms} Terms per Cluster ===")
-    for c, terms in pipeline.top_terms_per_cluster(args.top_terms).items():
+    for c, terms in top_terms.items():
         print(f"Cluster {c}: {', '.join(terms)}")
 
     # 8. Sample documents per cluster
@@ -362,12 +391,14 @@ def main() -> None:
     print(f"Saved clustered results to {result_csv}")
 
     # 10. Visualizations
+    font_path = find_thai_font(args.font)
     pipeline.plot_2d_scatter(
+        top_terms=top_terms,
+        font_path=font_path,
         save_path=output_dir / "clusters_2d.png",
         show=show,
     )
 
-    font_path = find_thai_font(args.font)
     if font_path:
         print(f"Generating word clouds with font: {font_path}")
         pipeline.plot_wordclouds(
